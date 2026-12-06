@@ -17,19 +17,19 @@ const upload = multer({
   limits: { fileSize: config.maxUploadBytes, files: 1, fields: 5 },
 }).single('file');
 
-// Types we are willing to render in the browser. Everything else is view-refused
-// (still downloadable by people with download rights). Never HTML/SVG: those can run script.
-const PREVIEWABLE = new Map([
-  ['application/pdf', 'application/pdf'],
-  ['image/png', 'image/png'],
-  ['image/jpeg', 'image/jpeg'],
-  ['image/gif', 'image/gif'],
-  ['image/webp', 'image/webp'],
-  ['text/plain', 'text/plain; charset=utf-8'],
-  ['text/csv', 'text/plain; charset=utf-8'],
-  ['text/markdown', 'text/plain; charset=utf-8'],
-  ['application/json', 'text/plain; charset=utf-8'],
-]);
+// Types we are willing to show in the browser, and how. Never HTML/SVG: those can run script.
+// Everything else has no preview (people with download rights can still download it).
+const PREVIEW_KIND = {
+  'application/pdf': 'pdf',
+  'image/png': 'image',
+  'image/jpeg': 'image',
+  'image/gif': 'image',
+  'image/webp': 'image',
+  'text/plain': 'text',
+  'text/csv': 'text',
+  'text/markdown': 'text',
+  'application/json': 'text',
+};
 
 const OK_MESSAGES = {
   uploaded: 'Uploaded. Only you can see it until you share it.',
@@ -208,7 +208,7 @@ async function renderDetail(req, res, { status = 200, flash = null } = {}) {
     )).rows
     : [];
   const ok = OK_MESSAGES[req.query.ok];
-  const previewable = PREVIEWABLE.has(doc.mime_type);
+  const previewable = Boolean(PREVIEW_KIND[doc.mime_type]);
 
   res.status(status).send(page({
     title: doc.filename,
@@ -229,7 +229,7 @@ async function renderDetail(req, res, { status = 200, flash = null } = {}) {
         </dl>
         <div class="row">
           ${previewable
-            ? html`<a class="button" href="/documents/${doc.id}/view" target="_blank" rel="noopener">View</a>`
+            ? html`<a class="button" href="/documents/${doc.id}/view">View</a>`
             : html`<span class="hint">No in-browser preview for this file type.</span>`}
           ${can(level, 'download') ? html`<a class="button secondary" href="/documents/${doc.id}/download">Download</a>` : ''}
         </div>
@@ -272,51 +272,99 @@ documentsRouter.get('/documents/:id', async (req, res, next) => {
 });
 
 // ---------- view / download ----------
+//
+// Rule for the audit trail: an entry is written whenever document CONTENT leaves the
+// server (or someone is refused it). Pages that only show metadata are not "access".
+//
+// "View" never hands the browser a file it would save: text is rendered into our own
+// page, images go in an <img>, PDFs are drawn onto <canvas> by PDF.js. Only
+// /download sends an attachment.
 
-async function serveFile(req, res, action) {
-  const doc = await tx(async (c) => {
-    const { doc: d, level } = await resolveAccess(c, req.user, req.params.id, { withContent: true, lockShare: true });
+const SECURE_FILE_HEADERS = {
+  'Cache-Control': 'no-store, private',
+  // Uploaded bytes are untrusted: even if a browser sniffs them, no script, no same-origin powers.
+  'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+  'X-Content-Type-Options': 'nosniff',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
+
+/** Check access and write the audit entry in one transaction. Returns the doc, or null if refused. */
+async function authorizeContent(req, action, { withContent = true } = {}) {
+  return tx(async (c) => {
+    const { doc, level } = await resolveAccess(c, req.user, req.params.id, { withContent, lockShare: true });
     if (!can(level, action)) {
-      await logDenied(c, req, action, d, req.params.id, d && level ? `has ${level} only` : null);
+      await logDenied(c, req, action, doc, req.params.id, doc && level ? `has ${level} only` : null);
       return null;
     }
-    if (action === 'view' && !PREVIEWABLE.has(d.mime_type)) {
-      await appendAudit(c, { actor: req.user, action, outcome: 'failure', document: d, detail: 'type not previewable' });
-      return { unpreviewable: true };
-    }
-    await appendAudit(c, { actor: req.user, action, document: d, detail: level === 'admin' ? 'as admin' : null });
-    return d;
+    await appendAudit(c, { actor: req.user, action, document: doc, detail: level === 'admin' ? 'as admin' : null });
+    return doc;
   });
+}
 
-  if (!doc) return notFound(req, res);
-  if (doc.unpreviewable) {
-    return res.status(415).send(page({
-      title: 'No preview', user: req.user, csrfToken: req.csrfToken,
-      body: html`<section class="card"><h1>No preview</h1><p>This file type can't be shown in the browser.</p>
-        <p><a href="/documents/${req.params.id}">Back</a></p></section>`,
-    }));
+function viewerPage(req, res, doc, inner, { pdf = false } = {}) {
+  if (pdf) {
+    // The PDF viewer page alone may run our own (same-origin, static) scripts.
+    res.set('Content-Security-Policy', [
+      "default-src 'none'", "script-src 'self'", "worker-src 'self'", "connect-src 'self'",
+      "img-src 'self' blob: data:", "font-src 'self' data:", "style-src 'self'",
+      "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'",
+    ].join('; '));
   }
-
-  res.set({
-    'Cache-Control': 'no-store, private',
-    // Uploaded bytes are untrusted: no scripts, no plugins, no same-origin powers, even if a browser sniffs.
-    'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
-    'X-Content-Type-Options': 'nosniff',
-    'Cross-Origin-Resource-Policy': 'same-origin',
-  });
-  if (action === 'download') {
-    res.type('application/octet-stream');
-    res.set('Content-Disposition', contentDisposition(doc.filename, { type: 'attachment' }));
-  } else {
-    res.type(PREVIEWABLE.get(doc.mime_type));
-    res.set('Content-Disposition', contentDisposition(doc.filename, { type: 'inline' }));
-  }
-  res.send(doc.content);
+  res.send(page({
+    title: `View · ${doc.filename}`,
+    user: req.user,
+    csrfToken: req.csrfToken,
+    body: html`<p><a href="/documents/${doc.id}">← ${doc.filename}</a></p>
+      <section class="card viewer"><h1>${doc.filename}</h1>${inner}</section>
+      ${pdf ? html`<script type="module" src="/static/pdf-viewer.js"></script>` : ''}`,
+  }));
 }
 
 documentsRouter.get('/documents/:id/view', async (req, res, next) => {
   try {
-    await serveFile(req, res, 'view');
+    // Peek at the type first (metadata only) to decide how to render.
+    const { doc: meta, level } = await resolveAccess(pool, req.user, req.params.id);
+    if (!can(level, 'view')) {
+      await tx((c) => logDenied(c, req, 'view', meta, req.params.id, meta && level ? `has ${level} only` : null));
+      return notFound(req, res);
+    }
+    const kind = PREVIEW_KIND[meta.mime_type];
+    if (!kind) {
+      return res.status(415).send(page({
+        title: 'No preview', user: req.user, csrfToken: req.csrfToken,
+        body: html`<section class="card"><h1>No preview</h1><p>This file type can't be shown in the browser.</p>
+          <p><a href="/documents/${meta.id}">Back</a></p></section>`,
+      }));
+    }
+    if (kind === 'text') {
+      // Content is embedded in the page, so this request is the access: check + log now.
+      const doc = await authorizeContent(req, 'view');
+      if (!doc) return notFound(req, res);
+      return viewerPage(req, res, doc, html`<pre class="doc-text">${doc.content.toString('utf8')}</pre>`);
+    }
+    // Images and PDFs: the page is a frame; the bytes come from /raw, which checks + logs.
+    const src = `/documents/${meta.id}/raw`;
+    if (kind === 'image') return viewerPage(req, res, meta, html`<img class="doc-image" src="${src}" alt="${meta.filename}">`);
+    return viewerPage(req, res, meta, html`<div id="pdf" data-src="${src}"><p class="hint">Loading…</p></div>`, { pdf: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Raw bytes for the in-page image/PDF viewer. Needs 'view'. A direct visit (address bar,
+// link) is sent to the viewer page instead, so the browser never offers to save it.
+// (This is a UX guard, not the security boundary — the permission check is.)
+documentsRouter.get('/documents/:id/raw', async (req, res, next) => {
+  try {
+    if (req.get('sec-fetch-mode') === 'navigate') return res.redirect(303, `/documents/${req.params.id}/view`);
+    const doc = await authorizeContent(req, 'view');
+    if (!doc) return notFound(req, res);
+    const kind = PREVIEW_KIND[doc.mime_type];
+    if (kind !== 'image' && kind !== 'pdf') return res.status(415).send('Not previewable.');
+    res.set(SECURE_FILE_HEADERS);
+    res.type(doc.mime_type);
+    res.set('Content-Disposition', contentDisposition(doc.filename, { type: 'inline' }));
+    res.send(doc.content);
   } catch (err) {
     next(err);
   }
@@ -324,7 +372,12 @@ documentsRouter.get('/documents/:id/view', async (req, res, next) => {
 
 documentsRouter.get('/documents/:id/download', async (req, res, next) => {
   try {
-    await serveFile(req, res, 'download');
+    const doc = await authorizeContent(req, 'download');
+    if (!doc) return notFound(req, res);
+    res.set(SECURE_FILE_HEADERS);
+    res.type('application/octet-stream');
+    res.set('Content-Disposition', contentDisposition(doc.filename, { type: 'attachment' }));
+    res.send(doc.content);
   } catch (err) {
     next(err);
   }

@@ -21,6 +21,7 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "multer": "^2.0.2",
+    "pdfjs-dist": "^4.10.38",
     "pg": "^8.13.1"
   },
   "devDependencies": {

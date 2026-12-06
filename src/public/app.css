@@ -56,3 +56,10 @@ dl.meta dt { color: var(--muted); }
 dl.meta dd { margin: 0; overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .nowrap { white-space: nowrap; }
+.viewer pre.doc-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 16px; border-radius: 8px;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 75vh; overflow: auto; }
+.viewer img.doc-image { max-width: 100%; height: auto; display: block; }
+.viewer canvas.pdf-page { width: 100%; height: auto; display: block; margin-bottom: 12px; background: #fff;
+  box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.badge { white-space: nowrap; }
+table.audit td:nth-child(1), table.audit td:nth-child(4) { white-space: nowrap; }

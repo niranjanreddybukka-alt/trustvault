@@ -18,13 +18,45 @@ before(async () => {
 });
 after(() => pool.end());
 
-test('view-only user can view inline but the download endpoint refuses them', async () => {
-  const v = await binary(viewer.get(`/documents/${docId}/view`));
+test('view-only user can view (rendered in our page) but the download endpoint refuses them', async () => {
+  const v = await viewer.get(`/documents/${docId}/view`);
   assert.equal(v.status, 200);
-  assert.match(v.headers['content-disposition'], /^inline/);
+  assert.match(v.headers['content-type'], /^text\/html/);
+  assert.ok(v.text.includes(SECRET));
+  assert.equal(v.headers['content-disposition'], undefined);
   const d = await binary(viewer.get(`/documents/${docId}/download`));
   assert.equal(d.status, 404);
   assert.ok(!bodyText(d).includes(SECRET));
+});
+
+test('PDF view: viewer page + raw bytes for the in-page renderer; a direct visit to raw is bounced, never saved', async () => {
+  const pdf = '%PDF-1.4 fake minimal pdf CONFIDENTIAL-PDF';
+  const res = await alice.post('/documents').field('_csrf', alice.csrf)
+    .attach('file', Buffer.from(pdf), { filename: 'deck.pdf', contentType: 'application/pdf' });
+  const pid = res.headers.location.match(/\/documents\/([0-9a-f-]{36})/)[1];
+  await share(alice, pid, 'viewer@example.com', 'view');
+
+  const page = await viewer.get(`/documents/${pid}/view`);
+  assert.equal(page.status, 200);
+  assert.ok(page.text.includes(`data-src="/documents/${pid}/raw"`));
+  assert.ok(!page.text.includes(`/documents/${pid}/download`));
+
+  const nav = await viewer.get(`/documents/${pid}/raw`).set('Sec-Fetch-Mode', 'navigate');
+  assert.equal(nav.status, 303);
+  assert.equal(nav.headers.location, `/documents/${pid}/view`);
+
+  const raw = await binary(viewer.get(`/documents/${pid}/raw`).set('Sec-Fetch-Mode', 'cors'));
+  assert.equal(raw.status, 200);
+  assert.equal(raw.headers['content-type'], 'application/pdf');
+  assert.match(raw.headers['content-disposition'], /^inline/);
+  assert.match(raw.headers['content-security-policy'], /sandbox/);
+
+  assert.equal((await viewer.get(`/documents/${pid}/download`)).status, 404);
+  assert.equal((await carol.get(`/documents/${pid}/raw`)).status, 404);
+});
+
+test('raw endpoint only serves image/PDF types (text is rendered server-side instead)', async () => {
+  assert.equal((await viewer.get(`/documents/${docId}/raw`)).status, 415);
 });
 
 test('the view-only page does not offer a download button (and the server refuses it anyway)', async () => {

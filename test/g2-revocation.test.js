@@ -68,6 +68,18 @@ test('revoke racing with many in-flight downloads: once revoke returns, nothing 
   }
 });
 
+test('PDF raw bytes (used by the in-page viewer) are refused right after revoke', async () => {
+  const res = await alice.post('/documents').field('_csrf', alice.csrf)
+    .attach('file', Buffer.from('%PDF-1.4 PDF-SECRET'), { filename: 'r.pdf', contentType: 'application/pdf' });
+  const pid = res.headers.location.match(/\/documents\/([0-9a-f-]{36})/)[1];
+  await share(alice, pid, 'bob@example.com', 'view');
+  assert.equal((await bob.get(`/documents/${pid}/raw`)).status, 200);
+  await revoke(alice, pid, bob.id);
+  const after = await binary(bob.get(`/documents/${pid}/raw`));
+  assert.equal(after.status, 404);
+  assert.ok(!bodyText(after).includes('PDF-SECRET'));
+});
+
 test('deleting the document kills every grant too', async () => {
   await share(alice, docId, 'bob@example.com', 'download');
   await alice.post(`/documents/${docId}/delete`).type('form').send({ _csrf: alice.csrf });

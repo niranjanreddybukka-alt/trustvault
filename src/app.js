@@ -39,8 +39,13 @@ export function createApp() {
       },
     },
     strictTransportSecurity: config.isProd,
+    // Not helmet's default 'no-referrer': with that, Chrome sends `Origin: null` on our own
+    // form POSTs and the Origin check below would refuse every legitimate form. 'same-origin'
+    // still sends nothing to other sites.
+    referrerPolicy: { policy: 'same-origin' },
   }));
   app.use('/static', express.static(path.join(here, 'public'), { maxAge: '1h' }));
+  app.use('/static/pdfjs', express.static(path.join(here, '..', 'node_modules', 'pdfjs-dist', 'build'), { maxAge: '1d' }));
   app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 
   app.get('/healthz', async (_req, res) => {

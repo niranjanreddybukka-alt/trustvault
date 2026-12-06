@@ -16,7 +16,7 @@ before(async () => {
 });
 after(() => pool.end());
 
-const paths = (id) => [`/documents/${id}`, `/documents/${id}/view`, `/documents/${id}/download`, `/documents/${id}/audit`];
+const paths = (id) => [`/documents/${id}`, `/documents/${id}/view`, `/documents/${id}/raw`, `/documents/${id}/download`, `/documents/${id}/audit`];
 
 test('a new upload is private: a logged-in stranger cannot reach it by id on any route', async () => {
   for (const p of paths(docId)) {
@@ -83,6 +83,20 @@ test('a cross-site POST (foreign Origin) is refused even with a token', async ()
   const res = await alice.post(`/documents/${docId}/shares`).set('Origin', 'https://evil.example')
     .type('form').send({ _csrf: alice.csrf, email: 'mallory@example.com', permission: 'download' });
   assert.equal(res.status, 403);
+});
+
+test('a same-origin browser POST (real Origin header) is accepted; an opaque "null" origin is not', async () => {
+  const ok = await request(app).post('/login').set('Host', 'tv.local').set('Origin', 'http://tv.local')
+    .type('form').send({ email: 'alice@example.com', password: 'correct horse battery' });
+  assert.equal(ok.status, 302);
+  const nul = await request(app).post('/login').set('Origin', 'null')
+    .type('form').send({ email: 'alice@example.com', password: 'correct horse battery' });
+  assert.equal(nul.status, 403);
+});
+
+test('pages send a Referrer-Policy that keeps the Origin header on our own forms', async () => {
+  const res = await request(app).get('/login');
+  assert.equal(res.headers['referrer-policy'], 'same-origin');
 });
 
 test('a multipart body cannot be used to slip past the CSRF check on non-upload routes', async () => {

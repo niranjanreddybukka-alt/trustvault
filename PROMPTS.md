@@ -1,0 +1,64 @@
+# PROMPTS.md — how AI was used, and where it was wrong
+
+I built TrustVault with Claude (Claude Code), working in my own terminal and repository.
+I gave it the brief (the three screenshots of the challenge page) and chose the stack (Node +
+Postgres) and host (Render). Below are the places where the AI's output was **wrong** or
+**incomplete**, how each one was caught, and what was changed. The commits show these fixes.
+
+## 1. CSRF check could be skipped with a multipart body
+
+- **What the AI wrote first:** CSRF middleware that skipped any `multipart/form-data` request,
+  because the upload route can only read the token after multer parses the body.
+- **Why that was wrong:** only the upload route parses multipart. A multipart POST to
+  `/documents/:id/delete` (or share/revoke) would arrive with an empty `req.body`. It would skip
+  the global check, and no other check would run, so CSRF protection was bypassed on every
+  route.
+- **How it was caught:** reviewing the middleware before writing tests.
+- **Fix:** multipart is accepted only on `POST /documents`, which checks the token itself; any
+  other route gets 415. Test: `g1` "a multipart body cannot be used to slip past the CSRF check".
+
+## 2. Admin silently downgraded by a share
+
+- **What the AI wrote first:** `resolveAccess()` checked `shares` before the admin role.
+- **Why that was wrong:** an admin who had also been given `view` on a document would be
+  treated as `view` and lose admin rights on it (G4 says "owner or admin").
+- **Fix:** the role is checked before the share lookup.
+
+## 3. Every real browser form was rejected (403 "Cross-origin request refused")
+
+- **What happened:** all 41 tests passed, but signing up in a real browser failed.
+- **Why:** helmet's default `Referrer-Policy: no-referrer` makes Chrome send `Origin: null` on
+  same-origin form POSTs. My Origin check correctly refused `null`. The tests used supertest,
+  which sends no `Origin` header, so they never exercised this. **Passing tests did not prove
+  the app worked in a browser.**
+- **Fix:** `Referrer-Policy: same-origin`, plus tests that a real same-origin `Origin` is
+  accepted and `null` is refused.
+
+## 4. "View" on a PDF downloaded the file (would have failed G3)
+
+- **What the AI wrote first:** `/view` streamed the PDF inline with a strict CSP that included
+  `sandbox`.
+- **Why that was wrong:** under `sandbox` (and on browsers without a PDF viewer, such as many
+  phones), the browser **saves** the file. A view-only user would have received a download.
+  The first attempted fix, dropping `sandbox` for PDFs, still downloaded in the test browser.
+- **Fix (redesign):** `/view` is now an HTML page. Text is rendered server-side into it,
+  images go in `<img>`, and PDFs are drawn onto `<canvas>` with PDF.js (served from our own
+  origin, `isEvalSupported: false`). The bytes come from `/raw`, which is permission-checked
+  and audited, and which redirects direct visits (`Sec-Fetch-Mode: navigate`) back to the viewer.
+
+## 5. Small things
+
+- `node --test test/` failed on Node 26 ("Cannot find module …/test"); it needed an explicit
+  glob `"test/*.test.js"`.
+- To make sure the tests can actually fail, I deliberately broke `resolveAccess()` (it gave
+  everyone `download`): 11 tests failed. Then I restored it.
+
+## Things the AI got right that I checked rather than trusted
+
+- That revoke is immediate under concurrency: I asked for a race test (20 downloads in flight,
+  then revoke, then 20 more). It led to taking `FOR SHARE` on the grant row so revoke waits
+  for in-flight reads.
+- That denied attempts don't leak document names to the person probing (they can read their
+  own audit entries). The audit writer drops the name on `denied` rows.
+
+<!-- Keep adding entries as you continue: what you asked, what came back wrong, what you did. -->

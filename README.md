@@ -3,7 +3,7 @@
 Secure document sharing where the wrong person genuinely cannot reach a file, every access
 is provable, and revoking access stops it immediately.
 
-- **Live app:** _add your Render URL here_
+- **Live app:** https://trustvault-dnnk.onrender.com (Render free tier: the first request after it has been idle takes ~50 s to wake up)
 - **Threat model and the tests that prove it:** [THREATS.md](THREATS.md)
 - **How AI was used, and where it was wrong:** [PROMPTS.md](PROMPTS.md)
 

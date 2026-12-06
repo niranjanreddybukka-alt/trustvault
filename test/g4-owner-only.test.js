@@ -42,6 +42,15 @@ test('upload ignores any owner_id the client tries to set', async () => {
   assert.equal(owner, mallory.id);
 });
 
+test('the delete confirmation page is owner/admin only, and only the POST deletes', async () => {
+  assert.equal((await bob.get(`/documents/${docId}/delete`)).status, 404);
+  assert.equal((await mallory.get(`/documents/${docId}/delete`)).status, 404);
+  const confirm = await alice.get(`/documents/${docId}/delete`);
+  assert.equal(confirm.status, 200);
+  assert.match(confirm.text, /Yes, delete it/);
+  assert.equal((await pool.query('SELECT 1 FROM documents WHERE id=$1', [docId])).rowCount, 1);
+});
+
 test('the owner can revoke and re-share', async () => {
   assert.equal((await revoke(alice, docId, bob.id)).status, 303);
   assert.equal((await share(alice, docId, 'bob@example.com', 'view')).status, 303);

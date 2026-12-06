@@ -46,7 +46,25 @@ Postgres) and host (Render). Below are the places where the AI's output was **wr
   origin, `isEvalSupported: false`). The bytes come from `/raw`, which is permission-checked
   and audited, and which redirects direct visits (`Sec-Fetch-Mode: navigate`) back to the viewer.
 
-## 5. Small things
+## 5. Found by a two-user browser walkthrough (owner + grantee)
+
+I asked for a full manual run in a real browser: a second account, sharing, attacks typed into
+the address bar, a forged delete form, a revoke made from a separate session while the grantee
+stayed logged in, a tamper demo on the dev database, and phone width. All guarantees held.
+It still found four problems the automated tests didn't:
+
+- **Owner couldn't tell which document was being probed.** Denied entries deliberately store
+  no document name, so the prober can't learn it from their own log. But that meant the owner
+  saw only an id fragment too. Fix: the audit query joins the current name back in **only for
+  the document's owner** (or an admin). Test added in `g1`.
+- **Delete happened on one click**, with no confirmation. Our pages run no JavaScript, so
+  there's no `confirm()`. Fix: `GET /documents/:id/delete` is a confirmation page (owner/admin
+  only; only the POST deletes). Test added in `g4`.
+- **Stylesheet changes didn't show** because `app.css` was cached for an hour. Fix: a version
+  query string that changes on every deploy.
+- **The share form lost the typed email** after an error. Fix: it is kept.
+
+## 6. Small things
 
 - `node --test test/` failed on Node 26 ("Cannot find module …/test"); it needed an explicit
   glob `"test/*.test.js"`.

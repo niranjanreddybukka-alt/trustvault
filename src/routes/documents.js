@@ -191,7 +191,7 @@ documentsRouter.post('/documents', (req, res, next) => {
 
 // ---------- detail ----------
 
-async function renderDetail(req, res, { status = 200, flash = null } = {}) {
+async function renderDetail(req, res, { status = 200, flash = null, shareEmail = '' } = {}) {
   const { doc, level } = await resolveAccess(pool, req.user, req.params.id);
   if (!can(level, 'view')) {
     await tx((c) => logDenied(c, req, 'open', doc, req.params.id));
@@ -246,7 +246,7 @@ async function renderDetail(req, res, { status = 200, flash = null } = {}) {
         </tbody></table>`}
         <form method="post" action="/documents/${doc.id}/shares" class="row">
           ${csrfField(req.csrfToken)}
-          <input type="email" name="email" placeholder="colleague@example.com" required maxlength="254">
+          <input type="email" name="email" value="${shareEmail}" placeholder="colleague@example.com" required maxlength="254">
           <select name="permission"><option value="view">Can view</option><option value="download">Can download</option></select>
           <button type="submit">Share</button>
         </form>
@@ -256,8 +256,7 @@ async function renderDetail(req, res, { status = 200, flash = null } = {}) {
         <h2>Owner actions</h2>
         <div class="row">
           <a class="button secondary" href="/documents/${doc.id}/audit">Audit trail for this document</a>
-          <form method="post" action="/documents/${doc.id}/delete" class="inline">
-            ${csrfField(req.csrfToken)}<button class="danger">Delete document</button></form>
+          <a class="button danger" href="/documents/${doc.id}/delete">Delete document…</a>
         </div>
       </section>` : ''}`,
   }));
@@ -417,7 +416,7 @@ documentsRouter.post('/documents/:id/shares', async (req, res, next) => {
       return { ok: true };
     });
     if (result.denied) return notFound(req, res);
-    if (result.error) return renderDetail(req, res, { status: 400, flash: { type: 'error', text: result.error } });
+    if (result.error) return renderDetail(req, res, { status: 400, flash: { type: 'error', text: result.error }, shareEmail: email });
     res.redirect(303, `/documents/${req.params.id}?ok=shared`);
   } catch (err) {
     next(err);
@@ -447,6 +446,35 @@ documentsRouter.post('/documents/:id/shares/:granteeId/revoke', async (req, res,
     if (result.denied) return notFound(req, res);
     if (result.error) return renderDetail(req, res, { status: 400, flash: { type: 'error', text: result.error } });
     res.redirect(303, `/documents/${req.params.id}?ok=revoked`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Confirmation step (no JavaScript on our pages, so no confirm() dialog). Shows metadata only.
+documentsRouter.get('/documents/:id/delete', async (req, res, next) => {
+  try {
+    const { doc, level } = await resolveAccess(pool, req.user, req.params.id);
+    if (!can(level, 'manage')) {
+      await tx((c) => logDenied(c, req, 'open', doc, req.params.id, doc && level ? `has ${level} only` : null));
+      return notFound(req, res);
+    }
+    const n = (await pool.query('SELECT count(*)::int AS n FROM shares WHERE document_id = $1', [doc.id])).rows[0].n;
+    res.send(page({
+      title: `Delete ${doc.filename}`,
+      user: req.user,
+      csrfToken: req.csrfToken,
+      body: html`<section class="card narrow">
+        <h1>Delete “${doc.filename}”?</h1>
+        <p>This removes the file for good${n ? ` and ends access for ${n} ${n === 1 ? 'person' : 'people'}` : ''}.
+          The audit trail keeps its record of the document.</p>
+        <div class="row">
+          <form method="post" action="/documents/${doc.id}/delete" class="inline">
+            ${csrfField(req.csrfToken)}<button class="danger">Yes, delete it</button></form>
+          <a class="button secondary" href="/documents/${doc.id}">Cancel</a>
+        </div>
+      </section>`,
+    }));
   } catch (err) {
     next(err);
   }

@@ -41,7 +41,7 @@ Needs Node 20+ and PostgreSQL 13+.
 createdb trustvault && createdb trustvault_test
 npm install
 npm start            # migrates, then serves on http://localhost:3000
-npm test             # 46 tests against trustvault_test (wiped each run)
+npm test             # 47 tests against trustvault_test (wiped each run)
 ```
 
 Make an admin (the account must already exist): `npm run make-admin -- you@example.com`.

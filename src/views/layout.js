@@ -1,5 +1,8 @@
 import { html } from '../lib/html.js';
 
+// Changes on every deploy/restart so browsers never keep a stale stylesheet.
+const ASSET_VERSION = Date.now().toString(36);
+
 export function page({ title, user, csrfToken, flash, body }) {
   return html`<!doctype html>
 <html lang="en">
@@ -7,7 +10,7 @@ export function page({ title, user, csrfToken, flash, body }) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title} · TrustVault</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v=${ASSET_VERSION}">
 </head>
 <body>
   <header class="top">

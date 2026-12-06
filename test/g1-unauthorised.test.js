@@ -70,6 +70,12 @@ test('a refused attempt is recorded as denied, without leaking the document name
   assert.equal(e.document_id, docId);
   assert.equal(e.document_name, null);
   assert.equal(e.doc_owner_id, alice.id); // so Alice can see someone tried
+
+  // The prober's own audit page shows the attempt by id only; the owner's shows the name.
+  const probersView = await mallory.get('/audit');
+  assert.ok(!probersView.text.includes('payroll.txt'));
+  const ownersView = await alice.get('/audit');
+  assert.match(ownersView.text, /mallory@example\.com[\s\S]*?download[\s\S]*?denied[\s\S]*?payroll\.txt/);
 });
 
 test('state-changing requests without the CSRF token are refused', async () => {

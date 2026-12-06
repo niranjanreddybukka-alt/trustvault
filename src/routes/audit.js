@@ -20,7 +20,7 @@ function table(rows) {
       <td>${r.actor_email ?? '—'}</td>
       <td>${r.action}</td>
       <td><span class="badge ${r.outcome}">${r.outcome}</span></td>
-      <td>${r.document_name ?? (r.document_id ? html`<span class="mono">${r.document_id.slice(0, 8)}…</span>` : '—')}</td>
+      <td>${r.document_name ?? r.visible_name ?? (r.document_id ? html`<span class="mono">${r.document_id.slice(0, 8)}…</span>` : '—')}</td>
       <td>${r.detail ?? ''}</td>
       <td class="mono" title="${r.hash}">${r.hash.slice(0, 10)}…</td></tr>`)}
     </tbody></table>`;
@@ -36,10 +36,16 @@ auditRouter.get('/audit', async (req, res, next) => {
   try {
     const isAdmin = req.user.role === 'admin';
     const { rows } = isAdmin
-      ? await pool.query('SELECT * FROM audit_log ORDER BY seq DESC LIMIT 1000')
+      ? await pool.query(
+        `SELECT a.*, d.filename AS visible_name FROM audit_log a
+           LEFT JOIN documents d ON d.id = a.document_id ORDER BY a.seq DESC LIMIT 1000`,
+      )
       : await pool.query(
-        // Events on documents I own, plus things I did myself.
-        'SELECT * FROM audit_log WHERE doc_owner_id = $1 OR actor_id = $1 ORDER BY seq DESC LIMIT 1000',
+        // Events on documents I own, plus things I did myself. Denied rows store no name (so a
+        // prober can't learn it); the join puts the name back only for the document's owner.
+        `SELECT a.*, d.filename AS visible_name FROM audit_log a
+           LEFT JOIN documents d ON d.id = a.document_id AND d.owner_id = $1
+          WHERE a.doc_owner_id = $1 OR a.actor_id = $1 ORDER BY a.seq DESC LIMIT 1000`,
         [req.user.id],
       );
     const v = await verifyChain(pool);
@@ -73,7 +79,10 @@ auditRouter.get('/documents/:id/audit', async (req, res, next) => {
         body: html`<section class="card"><h1>Document not found</h1><p>It doesn't exist, or you don't have access to it.</p></section>`,
       }));
     }
-    const { rows } = await pool.query('SELECT * FROM audit_log WHERE document_id = $1 ORDER BY seq DESC', [doc.id]);
+    const { rows } = await pool.query(
+      'SELECT *, $2::text AS visible_name FROM audit_log WHERE document_id = $1 ORDER BY seq DESC',
+      [doc.id, doc.filename],
+    );
     const v = await verifyChain(pool);
     res.send(page({
       title: `Audit · ${doc.filename}`,

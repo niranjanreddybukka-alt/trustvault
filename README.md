@@ -46,6 +46,9 @@ npm test             # 47 tests against trustvault_test (wiped each run)
 
 Make an admin (the account must already exist): `npm run make-admin -- you@example.com`.
 
+Smoke-test a deployed instance (two fresh accounts attack each other: G1–G5 + CSRF, 32 checks,
+exits non-zero on any failure): `npm run smoke -- https://trustvault-dnnk.onrender.com`.
+
 ## Deploy (Render)
 
 1. Push this repo to GitHub (private until the deadline).

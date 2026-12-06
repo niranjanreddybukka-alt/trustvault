@@ -13,6 +13,7 @@
     "migrate": "node scripts/migrate.js",
     "make-admin": "node scripts/make-admin.js",
     "verify-audit": "node scripts/verify-audit.js",
+    "smoke": "bash scripts/smoke-live.sh",
     "test": "NODE_ENV=test DATABASE_URL=${TEST_DATABASE_URL:-postgres://localhost:5432/trustvault_test} node --test --test-concurrency=1 \"test/*.test.js\""
   },
   "dependencies": {

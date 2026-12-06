@@ -1,0 +1,29 @@
+{
+  "name": "trustvault",
+  "version": "1.0.0",
+  "description": "Secure document sharing with server-side authorisation, immediate revocation and a tamper-evident audit trail.",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node scripts/migrate.js && node src/server.js",
+    "dev": "node --watch src/server.js",
+    "migrate": "node scripts/migrate.js",
+    "make-admin": "node scripts/make-admin.js",
+    "verify-audit": "node scripts/verify-audit.js",
+    "test": "node --test --test-concurrency=1 test/"
+  },
+  "dependencies": {
+    "content-disposition": "^0.5.4",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "multer": "^2.0.2",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
+  }
+}

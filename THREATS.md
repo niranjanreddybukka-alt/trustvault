@@ -27,7 +27,7 @@ same transaction**, so one never happens without the other.
 | 1.4 | SQL injection through the id or form fields | All SQL is parameterised (`$1`); ids are also checked against a UUID regex before any query | `g1` "…injection-style ids…" |
 | 1.5 | Call the endpoints directly (curl/Postman), skipping the UI | The UI holds no security logic; hidden buttons are cosmetic. The same server check runs whatever the client | every test drives raw HTTP |
 | 1.6 | No session / forged cookie | Cookie is a random 256-bit token; the server stores only its SHA-256 and looks it up on every request; unknown means anonymous, sent to `/login` | `g1` "anonymous requests…", "forged or stale session cookie…" |
-| 1.7 | Steal the session cookie with XSS | `HttpOnly` cookie; all page output is auto-escaped (`src/lib/html.js`); CSP `script-src 'none'` on every page except the PDF viewer (`'self'` only, no inline) | `g1` cookie flags; `g3` "filename with markup is escaped" |
+| 1.7 | Steal the session cookie with XSS | `HttpOnly` cookie; all page output is auto-escaped (`src/lib/html.js`); CSP `script-src 'self'` + `script-src-attr 'none'`: only our own static files run (show/hide password, upload box, PDF viewer), never inline scripts or `on…=` handlers, so injected markup can't execute | `g1` cookie flags; `g3` "filename with markup is escaped" |
 | 1.8 | Upload an HTML/SVG file that runs script on our origin (stored XSS) | Never rendered: those types have no preview; downloads are `application/octet-stream` + `attachment` + `nosniff` + CSP `sandbox` | `g3` "HTML/SVG uploads are never rendered inline" |
 | 1.9 | CSRF: trick a logged-in owner's browser into sharing a file with the attacker | `SameSite=Lax` cookie, a per-session CSRF token on every state change (constant-time compare), and an `Origin` check | `g1` "…without the CSRF token…", "cross-site POST (foreign Origin)…" |
 | 1.10 | Send a **multipart** body to a non-upload route so the token is never parsed | Multipart is only accepted on `POST /documents`, which checks the token after parsing; anywhere else it gets 415 | `g1` "a multipart body cannot be used to slip past…" |
@@ -82,6 +82,28 @@ same transaction**, so one never happens without the other.
 | 5.7 | Concurrent writes fork the chain | `pg_advisory_xact_lock` serialises appends | `g5` "concurrent actions never fork the chain" |
 | 5.8 | Entries vanish when a document or user is deleted | `audit_log` has no foreign keys; it keeps id and name snapshots | `g5` "entries survive deleting the document" |
 
+## Accounts and password reset
+
+Password reset is the easiest way to take over an account, so it gets the same treatment as
+the guarantees. Tests: `test/auth-reset.test.js`.
+
+| # | Attack | Defence | Test |
+|---|---|---|---|
+| A.1 | Use "Forgot password" to find out which emails have accounts | Same redirect and page for every email; the email is sent **after** the reply (not awaited), so timing doesn't differ either | "the reply is identical for a real and an unknown email…" |
+| A.2 | Poison the reset link (send `Host: evil.com` so the email points at the attacker) | Links are built from configured `APP_URL` / Render's `RENDER_EXTERNAL_URL`, never from request headers | "the emailed link uses the configured app URL…" |
+| A.3 | Guess or brute-force a reset token | 256-bit random token; malformed tokens refused before any query; 5 tries / 15 min / IP on the reset routes | "made-up or malformed tokens are refused" |
+| A.4 | Steal reset tokens from a DB dump or backup | Only `sha256(token)` is stored, like session tokens | "only a hash of the token is stored" |
+| A.5 | Reuse an old link (from email history, browser history, a forwarded mail) | Single use, 30-minute expiry, and every outstanding link for the account dies when any one is used or the password changes | "…is single-use", "an expired link is refused" |
+| A.6 | Attacker already has a session (stolen cookie) and the victim resets the password | A reset or password change deletes **every** session for the account; the attacker is out on their next request | "…signs out every old session…" |
+| A.7 | Flood someone's inbox with reset emails | Max 3 emails per account per hour (row-locked so parallel requests can't race past it); extra requests are logged as `denied` | "at most 3 reset emails per account per hour" |
+| A.8 | CSRF: make a victim's browser submit the reset or change-password form | Origin check on every POST (`null` refused); logged-in forms also need the session CSRF token | "a cross-site POST to /forgot or /reset is refused", change-password test |
+| A.9 | Change the password on an unattended logged-in computer | Changing it requires the **current** password; failures are audited | "change password needs the current one…" |
+| A.10 | Reset page cached or the link leaked via Referer | `Cache-Control: no-store`; `Referrer-Policy: same-origin` and the page loads nothing from other origins | reset test checks `no-store` |
+
+Every request, reset and change is in the audit trail (`password.reset.request`, `password.reset`,
+`password.change`). Requests for unknown emails are recorded without an `actor_id`, so only
+admins see them.
+
 ## What this does NOT protect against (honest limits)
 
 - **A view-only user can still screenshot or capture what their own screen shows.** No web app
@@ -95,5 +117,10 @@ same transaction**, so one never happens without the other.
   login itself does not leak.
 - **Rate limiting is per IP and in memory**, so it resets on restart and isn't shared across
   instances. That's fine for a single small instance.
+- **Whoever controls your mailbox controls your account.** That's inherent to email reset.
+  Reset emails go through Brevo (a third-party sender), which sees the link while delivering it;
+  that's why links expire in 30 minutes and work once.
+- **No breached-password check and no 2FA.** Minimum 10 characters; a check against known
+  leaked passwords and TOTP would be the next steps.
 - Files are stored in Postgres (`bytea`), not encrypted at the application layer. The hosting
   provider's at-rest encryption applies.

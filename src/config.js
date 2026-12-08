@@ -14,4 +14,12 @@ export const config = {
   secureCookies: isProd,
   // Render terminates TLS at a proxy; trust it so req.ip / req.secure are right.
   trustProxy: isProd ? 1 : false,
+  // Base URL for links we email. Never built from the request's Host header, which an
+  // attacker controls (host-header poisoning of reset links). Render sets RENDER_EXTERNAL_URL.
+  appUrl: (env.APP_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${Number(env.PORT || 3000)}`).replace(/\/+$/, ''),
+  resetTtlMinutes: Number(env.RESET_TTL_MINUTES || 30),
+  // Email: Brevo's HTTPS API (Render's free tier blocks outbound SMTP ports).
+  brevoApiKey: env.BREVO_API_KEY || '',
+  mailFrom: env.MAIL_FROM || '',
+  mailFromName: env.MAIL_FROM_NAME || 'TrustVault',
 };

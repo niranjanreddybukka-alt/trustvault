@@ -6,7 +6,7 @@ import { config } from './config.js';
 import { pool } from './db.js';
 import { loadSession } from './lib/sessions.js';
 import { csrfProtection } from './lib/csrf.js';
-import { authRouter } from './routes/auth.js';
+import { authRouter, accountRouter } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
 import { auditRouter } from './routes/audit.js';
 import { page } from './views/layout.js';
@@ -29,7 +29,10 @@ export function createApp() {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'none'"],
+        // Only our own static files (show/hide password, upload box, PDF viewer). No inline
+        // scripts or event handlers, so injected markup still can't run code.
+        scriptSrc: ["'self'"],
+        scriptSrcAttr: ["'none'"],
         styleSrc: ["'self'"],
         imgSrc: ["'self'"],
         formAction: ["'self'"],
@@ -64,6 +67,7 @@ export function createApp() {
     res.set('Cache-Control', 'no-store');
     next();
   });
+  app.use(accountRouter);
   app.use(documentsRouter);
   app.use(auditRouter);
 

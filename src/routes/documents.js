@@ -36,7 +36,20 @@ const OK_MESSAGES = {
   shared: 'Access granted.',
   revoked: 'Access revoked. It stopped working immediately.',
   deleted: 'Document deleted.',
+  welcome: 'Welcome to TrustVault! Upload your first document: it stays private until you share it.',
+  reset: 'Password changed. You’re logged in here, and every other session was signed out.',
 };
+
+// Small coloured label from the file extension (display only; access never depends on it).
+function fileBadge(name) {
+  const ext = (String(name).match(/\.([a-z0-9]{1,5})$/i)?.[1] || 'file').toLowerCase();
+  const kind = ext === 'pdf' ? 'pdf'
+    : ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic'].includes(ext) ? 'img'
+      : ['txt', 'md', 'csv', 'json', 'log'].includes(ext) ? 'txt'
+        : ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt'].includes(ext) ? 'office' : 'other';
+  return html`<span class="ft ft-${kind}" aria-hidden="true">${ext.slice(0, 4)}</span>`;
+}
+const docLink = (d) => html`<a class="doc" href="/documents/${d.id}">${fileBadge(d.filename)}<span class="doc-name">${d.filename}</span></a>`;
 
 function cleanFilename(raw) {
   // multer hands us the multipart filename as latin1; most browsers send UTF-8.
@@ -52,7 +65,7 @@ function cleanMime(raw) {
 
 // A refused request looks exactly like a missing document (404), so ids can't be probed.
 function notFound(req, res) {
-  res.status(404).send(page({
+  res.status(404).send(page({ active: 'documents',
     title: 'Not found',
     user: req.user,
     csrfToken: req.csrfToken,
@@ -98,48 +111,55 @@ documentsRouter.get('/documents', async (req, res, next) => {
       : null;
 
     const ok = OK_MESSAGES[req.query.ok];
-    res.send(page({
+    res.send(page({ active: 'documents',
       title: 'My documents',
       user: req.user,
       csrfToken: req.csrfToken,
       flash: ok ? { type: 'ok', text: ok } : null,
       body: html`
+        <div class="page-head">
+          <div><h1>My documents</h1>
+            <p class="sub">${owned.rows.length} owned · ${owned.rows.filter((d) => d.share_count > 0).length} shared by you · ${shared.rows.length} shared with you</p></div>
+        </div>
         <section class="card">
-          <h2>Upload a document</h2>
-          <form method="post" action="/documents" enctype="multipart/form-data" class="row">
+          <form method="post" action="/documents" enctype="multipart/form-data" class="upload">
             ${csrfField(req.csrfToken)}
-            <input type="file" name="file" required>
+            <label class="drop">
+              <input type="file" name="file" required>
+              <span class="drop-icon" aria-hidden="true">⇪</span>
+              <span class="drop-text"><strong>Choose a file</strong> or drag it here</span>
+              <span class="drop-hint" data-file-name>Up to ${fmtBytes(config.maxUploadBytes)} · private to you until you share it</span>
+            </label>
             <button type="submit">Upload</button>
           </form>
-          <p class="hint">Max ${fmtBytes(config.maxUploadBytes)}. New documents are private to you.</p>
         </section>
         <section class="card">
           <h2>Documents I own</h2>
-          ${owned.rows.length === 0 ? html`<p class="empty">Nothing uploaded yet.</p>` : html`
-          <table><thead><tr><th>Name</th><th>Size</th><th>Shared with</th><th>Uploaded</th></tr></thead><tbody>
+          ${owned.rows.length === 0 ? html`<div class="empty-state"><p><strong>No documents yet.</strong></p><p class="hint">Upload one above. Nobody else can see it until you share it.</p></div>` : html`
+          <table class="list"><thead><tr><th>Name</th><th>Size</th><th>Access</th><th>Uploaded</th></tr></thead><tbody>
             ${owned.rows.map((d) => html`<tr>
-              <td><a href="/documents/${d.id}">${d.filename}</a></td>
-              <td>${fmtBytes(d.size_bytes)}</td>
-              <td>${d.share_count === 0 ? 'private' : `${d.share_count} ${d.share_count === 1 ? 'person' : 'people'}`}</td>
-              <td>${fmtTime(d.created_at)}</td></tr>`)}
+              <td>${docLink(d)}</td>
+              <td class="nowrap">${fmtBytes(d.size_bytes)}</td>
+              <td>${d.share_count === 0 ? html`<span class="badge muted">private</span>` : html`<span class="badge shared">${d.share_count} ${d.share_count === 1 ? 'person' : 'people'}</span>`}</td>
+              <td class="nowrap muted">${fmtTime(d.created_at)}</td></tr>`)}
           </tbody></table>`}
         </section>
         <section class="card">
           <h2>Shared with me</h2>
-          ${shared.rows.length === 0 ? html`<p class="empty">Nothing has been shared with you.</p>` : html`
-          <table><thead><tr><th>Name</th><th>Owner</th><th>Your access</th><th>Size</th></tr></thead><tbody>
+          ${shared.rows.length === 0 ? html`<div class="empty-state"><p><strong>Nothing shared with you yet.</strong></p><p class="hint">When someone shares a document with ${req.user.email}, it appears here.</p></div>` : html`
+          <table class="list"><thead><tr><th>Name</th><th>Owner</th><th>Your access</th><th>Size</th></tr></thead><tbody>
             ${shared.rows.map((d) => html`<tr>
-              <td><a href="/documents/${d.id}">${d.filename}</a></td>
-              <td>${d.owner_email}</td>
+              <td>${docLink(d)}</td>
+              <td class="muted">${d.owner_email}</td>
               <td><span class="badge ${d.permission}">${d.permission}</span></td>
-              <td>${fmtBytes(d.size_bytes)}</td></tr>`)}
+              <td class="nowrap">${fmtBytes(d.size_bytes)}</td></tr>`)}
           </tbody></table>`}
         </section>
         ${all ? html`<section class="card">
-          <h2>All other documents <span class="badge">admin</span></h2>
+          <h2>All other documents <span class="badge admin">admin</span></h2>
           ${all.length === 0 ? html`<p class="empty">None.</p>` : html`
-          <table><thead><tr><th>Name</th><th>Owner</th><th>Size</th></tr></thead><tbody>
-            ${all.map((d) => html`<tr><td><a href="/documents/${d.id}">${d.filename}</a></td><td>${d.owner_email}</td><td>${fmtBytes(d.size_bytes)}</td></tr>`)}
+          <table class="list"><thead><tr><th>Name</th><th>Owner</th><th>Size</th></tr></thead><tbody>
+            ${all.map((d) => html`<tr><td>${docLink(d)}</td><td class="muted">${d.owner_email}</td><td class="nowrap">${fmtBytes(d.size_bytes)}</td></tr>`)}
           </tbody></table>`}
         </section>` : ''}`,
     }));
@@ -157,13 +177,13 @@ documentsRouter.post('/documents', (req, res, next) => {
       if (!csrfOk(req)) return res.status(403).send('Invalid or missing CSRF token.');
       if (err) {
         const msg = err.code === 'LIMIT_FILE_SIZE' ? `File is larger than ${fmtBytes(config.maxUploadBytes)}.` : 'Upload failed.';
-        return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).send(page({
+        return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).send(page({ active: 'documents',
           title: 'Upload failed', user: req.user, csrfToken: req.csrfToken,
           flash: { type: 'error', text: msg }, body: html`<p><a href="/documents">Back</a></p>`,
         }));
       }
       if (!req.file || req.file.size === 0) {
-        return res.status(400).send(page({
+        return res.status(400).send(page({ active: 'documents',
           title: 'Upload failed', user: req.user, csrfToken: req.csrfToken,
           flash: { type: 'error', text: 'Choose a non-empty file.' }, body: html`<p><a href="/documents">Back</a></p>`,
         }));
@@ -210,15 +230,15 @@ async function renderDetail(req, res, { status = 200, flash = null, shareEmail =
   const ok = OK_MESSAGES[req.query.ok];
   const previewable = Boolean(PREVIEW_KIND[doc.mime_type]);
 
-  res.status(status).send(page({
+  res.status(status).send(page({ active: 'documents',
     title: doc.filename,
     user: req.user,
     csrfToken: req.csrfToken,
     flash: flash || (ok ? { type: 'ok', text: ok } : null),
     body: html`
-      <p><a href="/documents">← My documents</a></p>
+      <p class="crumb"><a href="/documents">← My documents</a></p>
       <section class="card">
-        <h1>${doc.filename}</h1>
+        <h1 class="doc-title">${fileBadge(doc.filename)}<span>${doc.filename}</span></h1>
         <dl class="meta">
           <dt>Owner</dt><dd>${owner?.email}</dd>
           <dt>Your access</dt><dd><span class="badge ${level}">${level}</span></dd>
@@ -246,11 +266,11 @@ async function renderDetail(req, res, { status = 200, flash = null, shareEmail =
         </tbody></table>`}
         <form method="post" action="/documents/${doc.id}/shares" class="row">
           ${csrfField(req.csrfToken)}
-          <input type="email" name="email" value="${shareEmail}" placeholder="colleague@example.com" required maxlength="254">
+          <input type="email" name="email" value="${shareEmail}" placeholder="Their TrustVault email, e.g. colleague@example.com" aria-label="Email of the person to share with" required maxlength="254">
           <select name="permission"><option value="view">Can view</option><option value="download">Can download</option></select>
           <button type="submit">Share</button>
         </form>
-        <p class="hint">Sharing again with the same person changes their access level.</p>
+        <p class="hint">They must already have a TrustVault account. Nothing is emailed: they’ll find it under “Shared with me”. Sharing again with the same person changes their level.</p>
       </section>
       <section class="card">
         <h2>Owner actions</h2>
@@ -309,7 +329,7 @@ function viewerPage(req, res, doc, inner, { pdf = false } = {}) {
       "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'",
     ].join('; '));
   }
-  res.send(page({
+  res.send(page({ active: 'documents',
     title: `View · ${doc.filename}`,
     user: req.user,
     csrfToken: req.csrfToken,
@@ -329,7 +349,7 @@ documentsRouter.get('/documents/:id/view', async (req, res, next) => {
     }
     const kind = PREVIEW_KIND[meta.mime_type];
     if (!kind) {
-      return res.status(415).send(page({
+      return res.status(415).send(page({ active: 'documents',
         title: 'No preview', user: req.user, csrfToken: req.csrfToken,
         body: html`<section class="card"><h1>No preview</h1><p>This file type can't be shown in the browser.</p>
           <p><a href="/documents/${meta.id}">Back</a></p></section>`,
@@ -460,7 +480,7 @@ documentsRouter.get('/documents/:id/delete', async (req, res, next) => {
       return notFound(req, res);
     }
     const n = (await pool.query('SELECT count(*)::int AS n FROM shares WHERE document_id = $1', [doc.id])).rows[0].n;
-    res.send(page({
+    res.send(page({ active: 'documents',
       title: `Delete ${doc.filename}`,
       user: req.user,
       csrfToken: req.csrfToken,

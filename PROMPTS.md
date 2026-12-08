@@ -71,6 +71,29 @@ It still found four problems the automated tests didn't:
 - To make sure the tests can actually fail, I deliberately broke `resolveAccess()` (it gave
   everyone `download`): 11 tests failed. Then I restored it.
 
+## 7. Second round: reviewer feedback on the UI and missing account features
+
+Feedback after using the live app: the login form was missing the basics, **no show/hide
+password toggle and no "Forgot password?" link**, and the pages looked plain. I asked for a
+proper redesign, a working email-based password reset, and everything checked again.
+
+- **Design decision I had to make:** the app ran with CSP `script-src 'none'`, so a show/hide
+  button was impossible. I allowed `script-src 'self'` (our own static files only) together
+  with `script-src-attr 'none'`, so inline scripts and `onclick=` handlers are still blocked.
+  Every page still works with JavaScript off; the toggle just stays hidden.
+- **Email on Render:** the free tier blocks outbound SMTP, so mail goes through Brevo's HTTPS
+  API instead of SMTP. Locally (no key) the email is printed to the server console.
+- **The reset flow was written threat-first** (see THREATS.md "Accounts and password reset"):
+  no account enumeration, Host-header-proof links, hashed single-use 30-minute tokens, every
+  session killed on reset, 3 emails/hour/account. 11 new tests.
+- **AI mistake caught in the browser:** the new stylesheet set `display: block` on all text
+  inputs, which **overrode the `hidden` attribute**. The hidden username field (there so
+  password managers save the right account) showed up as an empty box on the Account page.
+  The tests passed; only looking at the page found it. Fix: `[hidden] { display: none !important }`.
+- **Not a bug, but I checked:** after a server restart the test browser looked logged out.
+  Before "fixing" anything I proved with curl that a session survives a restart; the browser
+  pane had dropped its own cookie.
+
 ## Things the AI got right that I checked rather than trusted
 
 - That revoke is immediate under concurrency: I asked for a race test (20 downloads in flight,

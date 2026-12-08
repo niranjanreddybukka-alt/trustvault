@@ -11,7 +11,8 @@ is provable, and revoking access stops it immediately.
 
 | Feature | Where |
 |---|---|
-| Sign up / log in (server-side sessions, scrypt passwords) | `src/routes/auth.js`, `src/lib/sessions.js` |
+| Sign up / log in (server-side sessions, scrypt passwords, show/hide password) | `src/routes/auth.js`, `src/lib/sessions.js` |
+| Forgot password → emailed single-use link; change password in Account | `/forgot`, `/reset/:token`, `/account` (`src/lib/resets.js`, `src/lib/mailer.js`) |
 | Upload: private by default | `POST /documents` |
 | Share with a user at **view** or **download** | `POST /documents/:id/shares` |
 | View (rendered in the page) / download (attachment) | `/documents/:id/view`, `/documents/:id/download` |
@@ -41,7 +42,7 @@ Needs Node 20+ and PostgreSQL 13+.
 createdb trustvault && createdb trustvault_test
 npm install
 npm start            # migrates, then serves on http://localhost:3000
-npm test             # 47 tests against trustvault_test (wiped each run)
+npm test             # 58 tests against trustvault_test (wiped each run)
 ```
 
 Make an admin (the account must already exist): `npm run make-admin -- you@example.com`.
@@ -54,7 +55,10 @@ exits non-zero on any failure): `npm run smoke -- https://trustvault-dnnk.onrend
 1. Push this repo to GitHub (private until the deadline).
 2. In Render, go to **New → Blueprint** and select the repo. `render.yaml` creates the web
    service and a Postgres database.
-3. Open the URL and sign up. Then set `BOOTSTRAP_ADMIN_EMAIL` to your email in the service's
+3. For password-reset emails, set `BREVO_API_KEY` and `MAIL_FROM` (a sender address verified in
+   Brevo) in the service's environment. Without them everything else works, but reset emails
+   are not sent.
+4. Open the URL and sign up. Then set `BOOTSTRAP_ADMIN_EMAIL` to your email in the service's
    environment, which redeploys and promotes that account.
 
 ## Layout

@@ -49,7 +49,7 @@ auditRouter.get('/audit', async (req, res, next) => {
         [req.user.id],
       );
     const v = await verifyChain(pool);
-    res.send(page({
+    res.send(page({ active: 'audit',
       title: 'Audit trail',
       user: req.user,
       csrfToken: req.csrfToken,
@@ -74,7 +74,7 @@ auditRouter.get('/documents/:id/audit', async (req, res, next) => {
         actor: req.user, action: 'audit.read', outcome: 'denied', document: doc,
         documentId: doc ? null : isUuid(req.params.id) ? req.params.id : null,
       }));
-      return res.status(404).send(page({
+      return res.status(404).send(page({ active: 'audit',
         title: 'Not found', user: req.user, csrfToken: req.csrfToken,
         body: html`<section class="card"><h1>Document not found</h1><p>It doesn't exist, or you don't have access to it.</p></section>`,
       }));
@@ -84,7 +84,7 @@ auditRouter.get('/documents/:id/audit', async (req, res, next) => {
       [doc.id, doc.filename],
     );
     const v = await verifyChain(pool);
-    res.send(page({
+    res.send(page({ active: 'audit',
       title: `Audit · ${doc.filename}`,
       user: req.user,
       csrfToken: req.csrfToken,
